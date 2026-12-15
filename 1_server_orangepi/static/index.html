@@ -30,6 +30,7 @@
     <button id="audioBtn" class="btn-audio" onclick="enableAudio()">🔊 WŁĄCZ DŹWIĘK</button>
     <select id="mode" onchange="changeFilter()">
       <option value="clean">Tryb: Czysty HD (1024x768)</option>
+      <option value="mobile">Tryb: Płynny Mobile (640x480)</option>
       <option value="vhs">Tryb: VHS Lata 90.</option>
       <option value="super8">Tryb: Taśma Super 8</option>
     </select>
@@ -39,48 +40,60 @@
 
   <script>
     const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-    const ws = new WebSocket(proto + location.host + '/ws/viewer/hd');
-    ws.binaryType = 'arraybuffer';
     const img = document.getElementById('video');
+    let ws = null;
+    let currentRole = 'hd';
     let recording = false;
     let audioCtx = null;
     let nextPlayTime = 0;
 
+    function connectStream(role) {
+      if (ws) { ws.onclose = null; ws.close(); }
+      currentRole = role;
+      ws = new WebSocket(proto + location.host + '/ws/viewer/' + role);
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => document.getElementById('status').innerText = 'Status: Połączono (' + role.toUpperCase() + ')';
+      ws.onmessage = (e) => {
+        const view = new Uint8Array(e.data);
+        if (view[0] === 0x01) {
+          const blob = new Blob([view.subarray(1)], { type: 'image/jpeg' });
+          const url = URL.createObjectURL(blob);
+          img.onload = () => URL.revokeObjectURL(url);
+          img.src = url;
+        } else if (view[0] === 0x02 && audioCtx) {
+          const pcm16 = new Int16Array(e.data.slice(1));
+          const audioBuf = audioCtx.createBuffer(1, pcm16.length, 16000);
+          const channel = audioBuf.getChannelData(0);
+          for (let i = 0; i < pcm16.length; i++) channel[i] = pcm16[i] / 32768.0;
+          const src = audioCtx.createBufferSource();
+          src.buffer = audioBuf;
+          src.connect(audioCtx.destination);
+          const now = audioCtx.currentTime;
+          if (nextPlayTime < now) nextPlayTime = now + 0.05;
+          src.start(nextPlayTime);
+          nextPlayTime += audioBuf.duration;
+        }
+      };
+    }
+
+    connectStream('hd');
+
     function enableAudio() {
       if (!audioCtx) {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+
+
         document.getElementById('audioBtn').innerText = '🔊 DŹWIĘK AKTYWNY';
         document.getElementById('audioBtn').style.background = '#27ae60';
       }
     }
 
-    ws.onopen = () => document.getElementById('status').innerText = 'Status: Połączono z serwerem Orange Pi';
-    ws.onmessage = (e) => {
-      const view = new Uint8Array(e.data);
-      if (view[0] === 0x01) {
-        const blob = new Blob([view.subarray(1)], { type: 'image/jpeg' });
-        const url = URL.createObjectURL(blob);
-        img.onload = () => URL.revokeObjectURL(url);
-        img.src = url;
-      } else if (view[0] === 0x02 && audioCtx) {
-        const pcm16 = new Int16Array(e.data.slice(1));
-        const audioBuf = audioCtx.createBuffer(1, pcm16.length, 16000);
-        const channel = audioBuf.getChannelData(0);
-        for (let i = 0; i < pcm16.length; i++) channel[i] = pcm16[i] / 32768.0;
-        const src = audioCtx.createBufferSource();
-        src.buffer = audioBuf;
-        src.connect(audioCtx.destination);
-        const now = audioCtx.currentTime;
-        if (nextPlayTime < now) nextPlayTime = now + 0.05;
-        src.start(nextPlayTime);
-        nextPlayTime += audioBuf.duration;
-      }
-    };
-
     function changeFilter() {
       const m = document.getElementById('mode').value;
       img.className = m === 'vhs' ? 'filter-vhs' : (m === 'super8' ? 'filter-super8' : '');
       document.getElementById('osd').style.display = (m === 'vhs') ? 'block' : 'none';
+      const targetRole = (m === 'mobile') ? 'mobile' : 'hd';
+      if (targetRole !== currentRole) connectStream(targetRole);
     }
 
     setInterval(() => {
@@ -91,11 +104,12 @@
     async function toggleRec() {
       const btn = document.getElementById('recBtn');
       const mode = document.getElementById('mode').value;
+      const recMode = (mode === 'mobile') ? 'clean' : mode;
       const action = recording ? 'stop' : 'start';
       const res = await fetch('/api/rec', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, mode })
+        body: JSON.stringify({ action, mode: recMode })
       });
       const data = await res.json();
       recording = (data.status === 'recording');
