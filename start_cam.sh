@@ -8,7 +8,7 @@ sleep 2
 
 nohup cloudflared tunnel --protocol http2 --url http://localhost:8088 > /tmp/retro_tunnel.log 2>&1 &
 echo "Uruchamianie serwera i tunelu Cloudflare (czekaj 6 sekund)..."
-sleep 6
+sleep 12
 
 LINK=$(grep -o 'https://[a-zA-Z0-9.-]*\.trycloudflare\.com' /tmp/retro_tunnel.log | head -n 1)
 echo "$LINK" > /mnt/retro_cam_recordings/AKTUALNY_LINK.txt
