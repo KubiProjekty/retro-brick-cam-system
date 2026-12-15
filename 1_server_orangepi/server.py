@@ -96,7 +96,7 @@ async def ws_camera_handler(request):
                 if pkt_type == 0x01:
                     for v in list(viewers_hd):
                         try:
-                            await v.send_bytes(data)
+                            if not v._req.transport.is_closing() and v._writer.transport.get_write_buffer_size() < 65536: await v.send_bytes(data)
                         except Exception:
                             viewers_hd.discard(v)
 
@@ -128,7 +128,7 @@ async def ws_camera_handler(request):
                 elif pkt_type == 0x02:
                     for v in list(viewers_hd | viewers_tv):
                         try:
-                            await v.send_bytes(data)
+                            if not v._req.transport.is_closing() and v._writer.transport.get_write_buffer_size() < 65536: await v.send_bytes(data)
                         except Exception:
                             viewers_hd.discard(v)
                             viewers_tv.discard(v)
