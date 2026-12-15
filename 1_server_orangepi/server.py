@@ -54,7 +54,7 @@ def start_recording(mode):
 
     cmd = [
         "ffmpeg", "-y",
-        "-f", "mjpeg", "-framerate", "15", "-i", "pipe:0",
+        "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-i", "pipe:0", "-r", "15",
         "-vf", vf_filter,
         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
         "-pix_fmt", "yuv420p",

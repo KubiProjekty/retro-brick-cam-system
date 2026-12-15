@@ -99,8 +99,8 @@ Aby uniknąć prowadzenia przewodów przez zawias otwieranej klapki oraz zapewni
 ## 🗺 Roadmapa Projektu
 
 - [x] **Etap 0:** Dobór podzespołów, testy optyki OV3660 (XGA 1024×768 @ 20 MHz), zaprojektowanie zasilania 2-gałęziowego i architektury systemu.
-- [ ] **Etap 1:** Serwer przekaźnikowy na Orange Pi PC Plus (`server.py`), panel WWW na PC, filtry retro (`VHS 90s` / `Super 8`) oraz zapis MP4 na pendrive.
-- [ ] **Etap 2:** Oprogramowanie głównej kamery ESP32-S3-CAM (wideo XGA + audio I2S ICS-43434).
+- [x] **Etap 1:** Serwer przekaźnikowy na Orange Pi PC Plus (`server.py`), panel WWW na PC, filtry retro (`VHS 90s` / `Super 8`) oraz zapis MP4 na pendrive.
+- [x] **Etap 2:** Oprogramowanie głównej kamery ESP32-S3-CAM (wideo XGA + audio I2S ICS-43434).
 - [ ] **Etap 3:** Uruchomienie mini-telewizorka (Wemos D1 Mini + ILI9341 + MAX98357).
 - [ ] **Etap 4:** Uruchomienie wizjera w klapce (ESP32-C3 Super Mini + ST7789 1.3" + Deep Sleep).
 - [ ] **Etap 5:** Zdalny dostęp przez Internet (Cloudflare Tunnel na Orange Pi PC Plus pod kątem pracy mobilnej w plecaku).
