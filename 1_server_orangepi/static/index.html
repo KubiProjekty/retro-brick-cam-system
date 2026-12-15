@@ -7,7 +7,7 @@
   <style>
     body { background: #111; color: #eee; font-family: monospace; text-align: center; margin: 0; padding: 15px; }
     .screen-box { position: relative; display: inline-block; border: 4px solid #333; border-radius: 10px; overflow: hidden; background: #000; max-width: 100%; min-width: 320px; min-height: 240px; }
-    img { display: block; max-width: 100%; height: auto; }
+    img { display: block; width: 100%; max-width: 800px; height: auto; }
     .filter-vhs { filter: contrast(1.15) saturate(1.3) sepia(0.15) blur(0.4px); }
     .filter-super8 { filter: contrast(1.2) saturate(0.85) sepia(0.35); }
     .osd { position: absolute; bottom: 14px; left: 18px; color: #fff; font-size: 18px; text-shadow: 2px 2px #000; display: none; }
@@ -31,6 +31,7 @@
     <select id="mode" onchange="changeFilter()">
       <option value="clean">Tryb: Czysty HD (1024x768)</option>
       <option value="mobile">Tryb: Płynny Mobile (640x480)</option>
+      <option value="eco">Tryb: Ultra Płynny Eco (400x300)</option>
       <option value="vhs">Tryb: VHS Lata 90.</option>
       <option value="super8">Tryb: Taśma Super 8</option>
     </select>
@@ -42,7 +43,7 @@
     const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
     const img = document.getElementById('video');
     let ws = null;
-    let currentRole = 'hd';
+    let currentRole = '';
     let recording = false;
     let audioCtx = null;
     let nextPlayTime = 0;
@@ -66,6 +67,7 @@
           const channel = audioBuf.getChannelData(0);
           for (let i = 0; i < pcm16.length; i++) channel[i] = pcm16[i] / 32768.0;
           const src = audioCtx.createBufferSource();
+
           src.buffer = audioBuf;
           src.connect(audioCtx.destination);
           const now = audioCtx.currentTime;
@@ -76,13 +78,9 @@
       };
     }
 
-    connectStream('hd');
-
     function enableAudio() {
       if (!audioCtx) {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-
-
         document.getElementById('audioBtn').innerText = '🔊 DŹWIĘK AKTYWNY';
         document.getElementById('audioBtn').style.background = '#27ae60';
       }
@@ -92,9 +90,11 @@
       const m = document.getElementById('mode').value;
       img.className = m === 'vhs' ? 'filter-vhs' : (m === 'super8' ? 'filter-super8' : '');
       document.getElementById('osd').style.display = (m === 'vhs') ? 'block' : 'none';
-      const targetRole = (m === 'mobile') ? 'mobile' : 'hd';
+      const targetRole = (m === 'eco') ? 'eco' : ((m === 'mobile') ? 'mobile' : 'hd');
       if (targetRole !== currentRole) connectStream(targetRole);
     }
+
+    changeFilter();
 
     setInterval(() => {
       const now = new Date();
@@ -104,7 +104,7 @@
     async function toggleRec() {
       const btn = document.getElementById('recBtn');
       const mode = document.getElementById('mode').value;
-      const recMode = (mode === 'mobile') ? 'clean' : mode;
+      const recMode = (mode === 'mobile' || mode === 'eco') ? 'clean' : mode;
       const action = recording ? 'stop' : 'start';
       const res = await fetch('/api/rec', {
         method: 'POST',

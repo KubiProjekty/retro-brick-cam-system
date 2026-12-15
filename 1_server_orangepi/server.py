@@ -11,16 +11,17 @@ RECORDINGS_DIR = "/mnt/retro_cam_recordings"
 
 viewers_hd = set()
 viewers_mobile = set()
+viewers_eco = set()
 viewers_tv = set()
 viewers_vf = set()
 
 recording_process = None
 recording_file = None
 
-def resize_jpeg(jpeg_bytes, size, quality=75):
+def resize_jpeg(jpeg_bytes, size, quality=65):
     try:
         img = Image.open(io.BytesIO(jpeg_bytes))
-        img = img.resize(size, Image.Resampling.BILINEAR)
+        img = img.resize(size, Image.Resampling.NEAREST)
         out = io.BytesIO()
         img.save(out, format="JPEG", quality=quality)
         return out.getvalue()
@@ -83,7 +84,7 @@ def stop_recording():
 async def safe_send(ws_set, payload_bytes):
     for v in list(ws_set):
         try:
-            if not v._req.transport.is_closing() and v._writer.transport.get_write_buffer_size() < 65536:
+            if not v._req.transport.is_closing() and v._writer.transport.get_write_buffer_size() < 32768:
                 await v.send_bytes(payload_bytes)
         except Exception:
             ws_set.discard(v)
@@ -107,9 +108,14 @@ async def ws_camera_handler(request):
                         await safe_send(viewers_hd, data)
 
                     if viewers_mobile:
-                        mob_jpg = resize_jpeg(payload, (640, 480), quality=68)
+                        mob_jpg = resize_jpeg(payload, (640, 480), quality=60)
                         if mob_jpg:
                             await safe_send(viewers_mobile, b"\x01" + mob_jpg)
+
+                    if viewers_eco:
+                        eco_jpg = resize_jpeg(payload, (400, 300), quality=55)
+                        if eco_jpg:
+                            await safe_send(viewers_eco, b"\x01" + eco_jpg)
 
                     if recording_process and recording_process.stdin:
                         try:
@@ -119,17 +125,17 @@ async def ws_camera_handler(request):
                             pass
 
                     if viewers_tv:
-                        tv_jpg = resize_jpeg(payload, (320, 240))
+                        tv_jpg = resize_jpeg(payload, (320, 240), quality=65)
                         if tv_jpg:
                             await safe_send(viewers_tv, b"\x01" + tv_jpg)
 
                     if viewers_vf:
-                        vf_jpg = resize_jpeg(payload, (240, 240))
+                        vf_jpg = resize_jpeg(payload, (240, 240), quality=65)
                         if vf_jpg:
                             await safe_send(viewers_vf, b"\x01" + vf_jpg)
 
                 elif pkt_type == 0x02:
-                    await safe_send(viewers_hd | viewers_mobile | viewers_tv, data)
+                    await safe_send(viewers_hd | viewers_mobile | viewers_eco | viewers_tv, data)
     finally:
         print("[KAMERA] Rozłączono ESP32-S3-CAM.")
     return ws
@@ -139,7 +145,7 @@ async def ws_viewer_handler(request):
     ws = web.WebSocketResponse()
     await ws.prepare(request)
 
-    roles = {"hd": viewers_hd, "mobile": viewers_mobile, "tv": viewers_tv, "vf": viewers_vf}
+    roles = {"hd": viewers_hd, "mobile": viewers_mobile, "eco": viewers_eco, "tv": viewers_tv, "vf": viewers_vf}
     target_set = roles.get(role, viewers_hd)
     target_set.add(ws)
     print(f"[WIDZ:{role.upper()}] Dołączył. Aktywnych: {len(target_set)}")
