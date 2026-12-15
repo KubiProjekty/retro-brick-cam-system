@@ -105,3 +105,17 @@ Aby uniknąć prowadzenia przewodów przez zawias otwieranej klapki oraz zapewni
 - [ ] **Etap 4:** Uruchomienie wizjera w klapce (ESP32-C3 Super Mini + ST7789 1.3" + Deep Sleep).
 - [ ] **Etap 5:** Zdalny dostęp przez Internet (Cloudflare Tunnel na Orange Pi PC Plus pod kątem pracy mobilnej w plecaku).
 - [ ] **Etap 6:** Montaż docelowy wszystkich modułów, wyfrezowanie otworu na obiektyw 7.5 mm i osadzenie zasilania wewnątrz obudowy z klocków.
+
+---
+
+## 🚀 Szybki Start (Uruchomienie 1 komendą na Orange Pi)
+
+Aby uruchomić jednocześnie **serwer wideo/audio (`server.py`)** oraz **publiczny tunel internetowy (`Cloudflare Tunnel`)** w tle, wpisz na Orange Pi PC Plus:
+
+```bash
+cd ~/retro-brick-cam-system && ./start_cam.sh
+```
+
+* **Podgląd lokalny (w tej samej sieci Wi-Fi):** `http://10.160.206.61:8088`
+* **Podgląd zdalny przez Internet:** Skrypt automatycznie wyświetli w terminalu świeży adres `https://...trycloudflare.com` oraz zapisze go na pendrive w pliku `/mnt/retro_cam_recordings/AKTUALNY_LINK.txt`.
+* **Zatrzymanie wszystkiego:** `pkill -f "server.py|cloudflared"`
