@@ -1,12 +1,14 @@
 import asyncio
 import io
 import os
+import struct
 import subprocess
 from datetime import datetime
 from aiohttp import web, WSMsgType
 from PIL import Image
 
 PORT = 8088
+TCP_CAM_PORT = 8089
 RECORDINGS_DIR = "/mnt/retro_cam_recordings"
 
 viewers_hd = set()
@@ -56,9 +58,9 @@ def start_recording(mode):
 
     cmd = [
         "ffmpeg", "-y",
-        "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-i", "pipe:0", "-vsync", "vfr",
+        "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-i", "pipe:0", "-r", "25",
         "-vf", vf_filter,
-        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         recording_file
     ]
@@ -84,72 +86,82 @@ def stop_recording():
 async def safe_send(ws_set, payload_bytes):
     for v in list(ws_set):
         try:
-            if not v._req.transport.is_closing() and v._writer.transport.get_write_buffer_size() < 32768:
+            if not v._req.transport.is_closing() and v._writer.transport.get_write_buffer_size() < 49152:
                 await v.send_bytes(payload_bytes)
         except Exception:
             ws_set.discard(v)
 
+async def process_camera_packet(pkt_type, payload):
+    if pkt_type == 0x01:
+        if viewers_hd:
+            await safe_send(viewers_hd, b"\x01" + payload)
+
+        if viewers_mobile:
+            mob_jpg = resize_jpeg(payload, (480, 360), quality=65)
+            if mob_jpg:
+                await safe_send(viewers_mobile, b"\x01" + mob_jpg)
+
+        if viewers_eco:
+            eco_jpg = resize_jpeg(payload, (320, 240), quality=58)
+            if eco_jpg:
+                await safe_send(viewers_eco, b"\x01" + eco_jpg)
+
+        if recording_process and recording_process.stdin:
+            try:
+                recording_process.stdin.write(payload)
+                recording_process.stdin.flush()
+            except Exception:
+                pass
+
+        if viewers_tv:
+            tv_jpg = resize_jpeg(payload, (320, 240), quality=65)
+            if tv_jpg:
+                await safe_send(viewers_tv, b"\x01" + tv_jpg)
+
+        if viewers_vf:
+            vf_jpg = resize_jpeg(payload, (240, 240), quality=65)
+            if vf_jpg:
+                await safe_send(viewers_vf, b"\x01" + vf_jpg)
+
+    elif pkt_type == 0x02:
+        await safe_send(viewers_hd | viewers_mobile | viewers_eco | viewers_tv, b"\x02" + payload)
+
+async def tcp_camera_client(reader, writer):
+    print("[KAMERA TCP] Połączono z ESP32-S3-CAM (Tryb Turbo 30 FPS)!")
+    try:
+        while True:
+            header = await reader.readexactly(5)
+            pkt_type = header[0]
+            pkt_len = struct.unpack("<I", header[1:5])[0]
+            if pkt_len > 200000:
+                break
+            payload = await reader.readexactly(pkt_len)
+            await process_camera_packet(pkt_type, payload)
+    except Exception:
+        pass
+    finally:
+        print("[KAMERA TCP] Rozłączono ESP32-S3-CAM.")
+        writer.close()
+
 async def ws_camera_handler(request):
     ws = web.WebSocketResponse(max_msg_size=2*1024*1024)
     await ws.prepare(request)
-    print("[KAMERA] Połączono z ESP32-S3-CAM!")
-
+    print("[KAMERA WS] Połączono z ESP32-S3-CAM!")
     try:
         async for msg in ws:
-            if msg.type == WSMsgType.BINARY:
-                data = msg.data
-                if len(data) < 2:
-                    continue
-                pkt_type = data[0]
-                payload = data[1:]
-
-                if pkt_type == 0x01:
-                    if viewers_hd:
-                        await safe_send(viewers_hd, data)
-
-                    if viewers_mobile:
-                        mob_jpg = resize_jpeg(payload, (640, 480), quality=60)
-                        if mob_jpg:
-                            await safe_send(viewers_mobile, b"\x01" + mob_jpg)
-
-                    if viewers_eco:
-                        eco_jpg = resize_jpeg(payload, (400, 300), quality=55)
-                        if eco_jpg:
-                            await safe_send(viewers_eco, b"\x01" + eco_jpg)
-
-                    if recording_process and recording_process.stdin:
-                        try:
-                            recording_process.stdin.write(payload)
-                            recording_process.stdin.flush()
-                        except Exception:
-                            pass
-
-                    if viewers_tv:
-                        tv_jpg = resize_jpeg(payload, (320, 240), quality=65)
-                        if tv_jpg:
-                            await safe_send(viewers_tv, b"\x01" + tv_jpg)
-
-                    if viewers_vf:
-                        vf_jpg = resize_jpeg(payload, (240, 240), quality=65)
-                        if vf_jpg:
-                            await safe_send(viewers_vf, b"\x01" + vf_jpg)
-
-                elif pkt_type == 0x02:
-                    await safe_send(viewers_hd | viewers_mobile | viewers_eco | viewers_tv, data)
+            if msg.type == WSMsgType.BINARY and len(msg.data) >= 2:
+                await process_camera_packet(msg.data[0], msg.data[1:])
     finally:
-        print("[KAMERA] Rozłączono ESP32-S3-CAM.")
+        print("[KAMERA WS] Rozłączono.")
     return ws
 
 async def ws_viewer_handler(request):
     role = request.match_info.get("role", "hd")
     ws = web.WebSocketResponse()
     await ws.prepare(request)
-
     roles = {"hd": viewers_hd, "mobile": viewers_mobile, "eco": viewers_eco, "tv": viewers_tv, "vf": viewers_vf}
     target_set = roles.get(role, viewers_hd)
     target_set.add(ws)
-    print(f"[WIDZ:{role.upper()}] Dołączył. Aktywnych: {len(target_set)}")
-
     try:
         async for msg in ws:
             pass
@@ -171,12 +183,21 @@ async def api_rec_handler(request):
 async def index_handler(request):
     return web.FileResponse("1_server_orangepi/static/index.html")
 
-app = web.Application()
-app.router.add_get("/", index_handler)
-app.router.add_get("/ws/camera", ws_camera_handler)
-app.router.add_get("/ws/viewer/{role}", ws_viewer_handler)
-app.router.add_post("/api/rec", api_rec_handler)
+async def main():
+    tcp_server = await asyncio.start_server(tcp_camera_client, "0.0.0.0", TCP_CAM_PORT)
+    app = web.Application()
+    app.router.add_get("/", index_handler)
+    app.router.add_get("/ws/camera", ws_camera_handler)
+    app.router.add_get("/ws/viewer/{role}", ws_viewer_handler)
+    app.router.add_post("/api/rec", api_rec_handler)
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", PORT)
+    await site.start()
+    print(f"=== Retro Brick Cam Server działa (HTTP:{PORT}, TCP_CAM:{TCP_CAM_PORT}) ===")
+    async with tcp_server:
+        await tcp_server.serve_forever()
 
 if __name__ == "__main__":
-    print(f"=== Retro Brick Cam Server działa na porcie {PORT} ===")
-    web.run_app(app, host="0.0.0.0", port=PORT)
+    asyncio.run(main())
