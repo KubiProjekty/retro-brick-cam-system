@@ -130,12 +130,12 @@ async def tcp_camera_client(reader, writer):
     print("[KAMERA TCP] Połączono z ESP32-S3-CAM (Tryb Turbo 30 FPS)!")
     try:
         while True:
-            header = await reader.readexactly(5)
+            header = await asyncio.wait_for(reader.readexactly(5), timeout=3.0)
             pkt_type = header[0]
             pkt_len = struct.unpack("<I", header[1:5])[0]
             if pkt_len > 200000:
                 break
-            payload = await reader.readexactly(pkt_len)
+            payload = await asyncio.wait_for(reader.readexactly(pkt_len), timeout=3.0)
             await process_camera_packet(pkt_type, payload)
     except Exception:
         pass
