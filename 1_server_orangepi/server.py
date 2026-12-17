@@ -99,7 +99,7 @@ async def process_camera_packet(pkt_type, payload):
         await safe_send(viewers_hd | viewers_mobile | viewers_eco | viewers_tv, b"\x02" + payload)
 
 async def tcp_camera_client(reader, writer):
-    print("[KAMERA TCP] Połączono!")
+    print("[KAMERA �CPM Połączono!")
     try:
         while True:
             header = await asyncio.wait_for(reader.readexactly(5), timeout=3.0)
@@ -157,7 +157,7 @@ async def main():
     app.router.add_post("/api/rec", api_rec_handler)
     runner = web.AppRunner(app)
     await runner.setup()
-    await web.TCPSite(runner, "0.0.0.0", PORT).start()
+    await web.TCPSite(runner, "0.0.0.0", PORT)).start()
     print(f"=== Serwer działa (HTTP:{PORT}, TCP:{TCP_CAM_PORT}) ===")
     async with tcp_server:
         await tcp_server.serve_forever()
