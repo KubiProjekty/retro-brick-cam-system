@@ -1,8 +1,4 @@
-import asyncio
-import io
-import os
-import struct
-import subprocess
+import asyncio, io, os, struct, subprocess
 from datetime import datetime
 from aiohttp import web, WSMsgType
 from PIL import Image
@@ -10,17 +6,13 @@ from PIL import Image
 PORT = 8088
 TCP_CAM_PORT = 8089
 RECORDINGS_DIR = "/mnt/retro_cam_recordings"
-AUDIO_FIFO = "/tmp/retro_audio.fifo"
 
-viewers_hd = set()
-viewers_mobile = set()
-viewers_eco = set()
-viewers_tv = set()
-viewers_vf = set()
-
-recording_process = None
-recording_file = None
-audio_fifo_fd = None
+viewers_hd, viewers_mobile, viewers_eco, viewers_tv, viewers_vf = set(), set(), set(), set(), set()
+rec_active = False
+rec_mode = "clean"
+rec_ts = ""
+vid_file = None
+aud_file = None
 
 def resize_jpeg(jpeg_bytes, size, quality=65):
     try:
@@ -33,68 +25,48 @@ def resize_jpeg(jpeg_bytes, size, quality=65):
         return None
 
 def start_recording(mode):
-    global recording_process, recording_file, audio_fifo_fd
-    if recording_process is not None:
-        return os.path.basename(recording_file)
-
+    global rec_active, rec_mode, rec_ts, vid_file, aud_file
+    if rec_active:
+        return f"REC_{rec_mode.upper()}_{rec_ts}.mp4"
     os.makedirs(RECORDINGS_DIR, exist_ok=True)
-    if os.path.exists(AUDIO_FIFO):
-        os.remove(AUDIO_FIFO)
-    os.mkfifo(AUDIO_FIFO)
-
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    recording_file = os.path.join(RECORDINGS_DIR, f"REC_{mode.upper()}_{ts}.mp4")
-
-    vf_filter = "null"
-    if mode == "vhs":
-        vf_filter = (
-            "chromashift=cbh=-3:crh=3,"
-            "noise=alls=14:allf=t+u,"
-            "eq=contrast=1.1:saturation=1.25:brightness=0.02,"
-            "drawtext=text='PLAY  %{localtime\\:%d.%m.%Y  %H\\:%M\\:%S}':"
-            "x=30:y=h-55:fontsize=26:fontcolor=white:shadowcolor=black:shadowx=2:shadowy=2"
-        )
-    elif mode == "super8":
-        vf_filter = (
-            "vignette=PI/4,"
-            "noise=alls=18:allf=t,"
-            "colorbalance=rs=0.08:gs=0.03:bs=-0.10,"
-            "eq=contrast=1.15:saturation=0.9"
-        )
-
-    cmd = [
-        "ffmpeg", "-y",
-        "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-i", "pipe:0",
-        "-use_wallclock_as_timestamps", "1", "-f", "s16le", "-ar", "16000", "-ac", "1", "-i", AUDIO_FIFO,
-        "-vf", vf_filter,
-        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-r", "25",
-        "-c:a", "aac", "-b:a", "64k",
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-shortest",
-        recording_file
-    ]
-    recording_process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    fd = os.open(AUDIO_FIFO, os.O_RDWR | os.O_NONBLOCK)
-    audio_fifo_fd = os.fdopen(fd, "wb", buffering=0)
-    print(f"[REC START + AUDIO] {recording_file}")
-    return os.path.basename(recording_file)
+    rec_mode = mode
+    rec_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    vid_file = open(os.path.join(RECORDINGS_DIR, f".tmp_{rec_ts}.mjpeg"), "wb")
+    aud_file = open(os.path.join(RECORDINGS_DIR, f".tmp_{rec_ts}.pcm"), "wb")
+    rec_active = True
+    return f"REC_{rec_mode.upper()}_{rec_ts}.mp4"
 
 def stop_recording():
-    global recording_process, recording_file, audio_fifo_fd
-    if recording_process is not None:
-        try:
-            if audio_fifo_fd:
-                audio_fifo_fd.close()
-                audio_fifo_fd = None
-            recording_process.stdin.close()
-            recording_process.wait(timeout=6)
-        except Exception:
-            recording_process.kill()
-        saved = os.path.basename(recording_file)
-        recording_process = None
-        recording_file = None
-        print(f"[REC STOP] Zapisano: {saved}")
-        return saved
-    return None
+    global rec_active, vid_file, aud_file
+    if not rec_active:
+        return None
+    rec_active = False
+    v_path = vid_file.name
+    a_path = aud_file.name
+    vid_file.close()
+    aud_file.close()
+    out_name = f"REC_{rec_mode.upper()}_{rec_ts}.mp4"
+    out_path = os.path.join(RECORDINGS_DIR, out_name)
+
+    vf_filter = "null"
+    if rec_mode == "vhs":
+        vf_filter = "chromashift=cbh=-3:crh=3,noise=alls=14:allf=t+u,eq=contrast=1.1:saturation=1.25:brightness=0.02"
+    elif rec_mode == "super8":
+        vf_filter = "vignette=PI/4,noise=alls=18:allf=t,colorbalance=rs=0.08:gs=0.03:bs=-0.10,eq=contrast=1.15:saturation=0.9"
+
+    has_audio = os.path.exists(a_path) and os.path.getsize(a_path) > 1000
+    cmd = ["ffmpeg", "-y", "-r", "22", "-f", "mjpeg", "-i", v_path]
+    if has_audio:
+        cmd += ["-f", "s16le", "-ar", "16000", "-ac", "1", "-i", a_path]
+    cmd += ["-vf", vf_filter, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-pix_fmt", "yuv420p"]
+    if has_audio:
+        cmd += ["-c:a", "aac", "-b:a", "64k", "-shortest"]
+    cmd += ["-movflags", "+faststart", out_path]
+
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for p in (v_path, a_path):
+        if os.path.exists(p): os.remove(p)
+    return out_name
 
 async def safe_send(ws_set, payload_bytes):
     for v in list(ws_set):
@@ -106,53 +78,39 @@ async def safe_send(ws_set, payload_bytes):
 
 async def process_camera_packet(pkt_type, payload):
     if pkt_type == 0x01:
-        if viewers_hd:
-            await safe_send(viewers_hd, b"\x01" + payload)
+        if rec_active and vid_file:
+            vid_file.write(payload)
+        if viewers_hd: await safe_send(viewers_hd, b"\x01" + payload)
         if viewers_mobile:
-            mob_jpg = resize_jpeg(payload, (480, 360), quality=65)
-            if mob_jpg:
-                await safe_send(viewers_mobile, b"\x01" + mob_jpg)
+            m = resize_jpeg(payload, (480, 360), 65)
+            if m: await safe_send(viewers_mobile, b"\x01" + m)
         if viewers_eco:
-            eco_jpg = resize_jpeg(payload, (320, 240), quality=58)
-            if eco_jpg:
-                await safe_send(viewers_eco, b"\x01" + eco_jpg)
-        if recording_process and recording_process.stdin:
-            try:
-                recording_process.stdin.write(payload)
-                recording_process.stdin.flush()
-            except Exception:
-                pass
+            e = resize_jpeg(payload, (320, 240), 58)
+            if e: await safe_send(viewers_eco, b"\x01" + e)
         if viewers_tv:
-            tv_jpg = resize_jpeg(payload, (320, 240), quality=65)
-            if tv_jpg:
-                await safe_send(viewers_tv, b"\x01" + tv_jpg)
+            t = resize_jpeg(payload, (320, 240), 65)
+            if t: await safe_send(viewers_tv, b"\x01" + t)
         if viewers_vf:
-            vf_jpg = resize_jpeg(payload, (240, 240), quality=65)
-            if vf_jpg:
-                await safe_send(viewers_vf, b"\x01" + vf_jpg)
+            vf = resize_jpeg(payload, (240, 240), 65)
+            if vf: await safe_send(viewers_vf, b"\x01" + vf)
     elif pkt_type == 0x02:
-        if audio_fifo_fd:
-            try:
-                audio_fifo_fd.write(payload)
-            except Exception:
-                pass
+        if rec_active and aud_file:
+            aud_file.write(payload)
         await safe_send(viewers_hd | viewers_mobile | viewers_eco | viewers_tv, b"\x02" + payload)
 
 async def tcp_camera_client(reader, writer):
-    print("[KAMERA TCP] Połączono z ESP32-S3-CAM (Wideo + Audio)!")
+    print("[KAMERA TCP] Połączono!")
     try:
         while True:
             header = await asyncio.wait_for(reader.readexactly(5), timeout=3.0)
             pkt_type = header[0]
             pkt_len = struct.unpack("<I", header[1:5])[0]
-            if pkt_len > 200000:
-                break
+            if pkt_len > 200000: break
             payload = await asyncio.wait_for(reader.readexactly(pkt_len), timeout=3.0)
             await process_camera_packet(pkt_type, payload)
     except Exception:
         pass
     finally:
-        print("[KAMERA TCP] Rozłączono ESP32-S3-CAM.")
         writer.close()
 
 async def ws_camera_handler(request):
@@ -171,24 +129,20 @@ async def ws_viewer_handler(request):
     ws = web.WebSocketResponse()
     await ws.prepare(request)
     roles = {"hd": viewers_hd, "mobile": viewers_mobile, "eco": viewers_eco, "tv": viewers_tv, "vf": viewers_vf}
-    target_set = roles.get(role, viewers_hd)
-    target_set.add(ws)
+    target = roles.get(role, viewers_hd)
+    target.add(ws)
     try:
-        async for msg in ws:
-            pass
+        async for msg in ws: pass
     finally:
-        target_set.discard(ws)
+        target.discard(ws)
     return ws
 
 async def api_rec_handler(request):
     data = await request.json()
-    action = data.get("action")
-    mode = data.get("mode", "clean")
-    if action == "start":
-        fname = start_recording(mode)
-        return web.json_response({"status": "recording", "file": fname})
+    if data.get("action") == "start":
+        return web.json_response({"status": "recording", "file": start_recording(data.get("mode", "clean"))})
     else:
-        fname = stop_recording()
+        fname = await asyncio.to_thread(stop_recording)
         return web.json_response({"status": "stopped", "file": fname})
 
 async def index_handler(request):
@@ -201,12 +155,10 @@ async def main():
     app.router.add_get("/ws/camera", ws_camera_handler)
     app.router.add_get("/ws/viewer/{role}", ws_viewer_handler)
     app.router.add_post("/api/rec", api_rec_handler)
-
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, "0.0.0.0", PORT)
-    await site.start()
-    print(f"=== Retro Brick Cam Server działa (HTTP:{PORT}, TCP_CAM:{TCP_CAM_PORT}) ===")
+    await web.TCPSite(runner, "0.0.0.0", PORT).start()
+    print(f"=== Serwer działa (HTTP:{PORT}, TCP:{TCP_CAM_PORT}) ===")
     async with tcp_server:
         await tcp_server.serve_forever()
 
