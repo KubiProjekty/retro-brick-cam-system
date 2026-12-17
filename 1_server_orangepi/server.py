@@ -10,6 +10,7 @@ from PIL import Image
 PORT = 8088
 TCP_CAM_PORT = 8089
 RECORDINGS_DIR = "/mnt/retro_cam_recordings"
+AUDIO_FIFO = "/tmp/retro_audio.fifo"
 
 viewers_hd = set()
 viewers_mobile = set()
@@ -19,6 +20,7 @@ viewers_vf = set()
 
 recording_process = None
 recording_file = None
+audio_fifo_fd = None
 
 def resize_jpeg(jpeg_bytes, size, quality=65):
     try:
@@ -31,11 +33,15 @@ def resize_jpeg(jpeg_bytes, size, quality=65):
         return None
 
 def start_recording(mode):
-    global recording_process, recording_file
+    global recording_process, recording_file, audio_fifo_fd
     if recording_process is not None:
         return os.path.basename(recording_file)
 
     os.makedirs(RECORDINGS_DIR, exist_ok=True)
+    if os.path.exists(AUDIO_FIFO):
+        os.remove(AUDIO_FIFO)
+    os.mkfifo(AUDIO_FIFO)
+
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     recording_file = os.path.join(RECORDINGS_DIR, f"REC_{mode.upper()}_{ts}.mp4")
 
@@ -58,22 +64,29 @@ def start_recording(mode):
 
     cmd = [
         "ffmpeg", "-y",
-        "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-i", "pipe:0", "-r", "25",
+        "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-i", "pipe:0",
+        "-use_wallclock_as_timestamps", "1", "-f", "s16le", "-ar", "16000", "-ac", "1", "-i", AUDIO_FIFO,
         "-vf", vf_filter,
-        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-r", "25",
+        "-c:a", "aac", "-b:a", "64k",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-shortest",
         recording_file
     ]
     recording_process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    print(f"[REC START] {recording_file}")
+    fd = os.open(AUDIO_FIFO, os.O_RDWR | os.O_NONBLOCK)
+    audio_fifo_fd = os.fdopen(fd, "wb", buffering=0)
+    print(f"[REC START + AUDIO] {recording_file}")
     return os.path.basename(recording_file)
 
 def stop_recording():
-    global recording_process, recording_file
+    global recording_process, recording_file, audio_fifo_fd
     if recording_process is not None:
         try:
+            if audio_fifo_fd:
+                audio_fifo_fd.close()
+                audio_fifo_fd = None
             recording_process.stdin.close()
-            recording_process.wait(timeout=5)
+            recording_process.wait(timeout=6)
         except Exception:
             recording_process.kill()
         saved = os.path.basename(recording_file)
@@ -124,10 +137,15 @@ async def process_camera_packet(pkt_type, payload):
                 await safe_send(viewers_vf, b"\x01" + vf_jpg)
 
     elif pkt_type == 0x02:
+        if audio_fifo_fd:
+            try:
+                audio_fifo_fd.write(payload)
+            except Exception:
+                pass
         await safe_send(viewers_hd | viewers_mobile | viewers_eco | viewers_tv, b"\x02" + payload)
 
 async def tcp_camera_client(reader, writer):
-    print("[KAMERA TCP] Połączono z ESP32-S3-CAM (Tryb Turbo 30 FPS)!")
+    print("[KAMERA TCP] Połączono z ESP32-S3-CAM (Wideo + Audio)!")
     try:
         while True:
             header = await asyncio.wait_for(reader.readexactly(5), timeout=3.0)
@@ -146,13 +164,12 @@ async def tcp_camera_client(reader, writer):
 async def ws_camera_handler(request):
     ws = web.WebSocketResponse(max_msg_size=2*1024*1024)
     await ws.prepare(request)
-    print("[KAMERA WS] Połączono z ESP32-S3-CAM!")
     try:
         async for msg in ws:
             if msg.type == WSMsgType.BINARY and len(msg.data) >= 2:
                 await process_camera_packet(msg.data[0], msg.data[1:])
     finally:
-        print("[KAMERA WS] Rozłączono.")
+        pass
     return ws
 
 async def ws_viewer_handler(request):
