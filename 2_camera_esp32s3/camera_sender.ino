@@ -85,7 +85,7 @@ void setupCamera() {
   config.pixel_format = PIXFORMAT_JPEG;
   config.grab_mode = CAMERA_GRAB_LATEST;
   config.fb_location = CAMERA_FB_IN_PSRAM;
-  config.jpeg_quality = 5;
+  config.jpeg_quality = 8;
   config.fb_count = 2;
 
   esp_err_t err = esp_camera_init(&config);
@@ -173,6 +173,6 @@ void loop() {
       esp_camera_fb_return(fb);
     }
     sendAudioChunk();
-    delay(15);
+    delay(5);
   }
 }

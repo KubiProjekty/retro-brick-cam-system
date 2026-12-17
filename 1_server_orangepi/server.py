@@ -56,10 +56,10 @@ def start_recording(mode):
 
     cmd = [
         "ffmpeg", "-y",
-        "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-i", "pipe:0", "-r", "15",
+        "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-i", "pipe:0", "-vsync", "vfr",
         "-vf", vf_filter,
         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
-        "-pix_fmt", "yuv420p",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         recording_file
     ]
     recording_process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
