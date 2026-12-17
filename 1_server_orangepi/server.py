@@ -108,34 +108,28 @@ async def process_camera_packet(pkt_type, payload):
     if pkt_type == 0x01:
         if viewers_hd:
             await safe_send(viewers_hd, b"\x01" + payload)
-
         if viewers_mobile:
             mob_jpg = resize_jpeg(payload, (480, 360), quality=65)
             if mob_jpg:
                 await safe_send(viewers_mobile, b"\x01" + mob_jpg)
-
         if viewers_eco:
             eco_jpg = resize_jpeg(payload, (320, 240), quality=58)
             if eco_jpg:
                 await safe_send(viewers_eco, b"\x01" + eco_jpg)
-
         if recording_process and recording_process.stdin:
             try:
                 recording_process.stdin.write(payload)
                 recording_process.stdin.flush()
             except Exception:
                 pass
-
         if viewers_tv:
             tv_jpg = resize_jpeg(payload, (320, 240), quality=65)
             if tv_jpg:
                 await safe_send(viewers_tv, b"\x01" + tv_jpg)
-
         if viewers_vf:
             vf_jpg = resize_jpeg(payload, (240, 240), quality=65)
             if vf_jpg:
                 await safe_send(viewers_vf, b"\x01" + vf_jpg)
-
     elif pkt_type == 0x02:
         if audio_fifo_fd:
             try:
