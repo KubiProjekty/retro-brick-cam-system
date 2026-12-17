@@ -74,6 +74,8 @@ void setupCamera() {
     s->set_denoise(s, 1);
     s->set_lenc(s, 1);
     s->set_gainceiling(s, (gainceiling_t)6);
+    s->set_aec2(s, 0);
+    s->set_exposure_ctrl(s, 1);
   }
   Serial.println("Kamera OV3660 gotowa (VGA 640x480 RAW TCP 30 FPS)!");
 }
