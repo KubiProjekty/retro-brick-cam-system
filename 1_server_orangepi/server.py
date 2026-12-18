@@ -76,6 +76,7 @@ def stop_recording():
             recording_process.wait(timeout=5)
         except Exception:
             recording_process.kill()
+        os.sync()
         saved = os.path.basename(recording_file)
         recording_process = None
         recording_file = None
