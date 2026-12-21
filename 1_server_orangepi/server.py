@@ -19,6 +19,8 @@ viewers_vf = set()
 
 recording_process = None
 recording_file = None
+audio_process = None
+audio_temp_file = None
 
 def resize_jpeg(jpeg_bytes, size, quality=65):
     try:
@@ -31,7 +33,7 @@ def resize_jpeg(jpeg_bytes, size, quality=65):
         return None
 
 def start_recording(mode):
-    global recording_process, recording_file
+    global recording_process, recording_file, audio_process, audio_temp_file
     if recording_process is not None:
         return os.path.basename(recording_file)
 
@@ -64,18 +66,33 @@ def start_recording(mode):
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         recording_file
     ]
+    audio_temp_file = os.path.join(RECORDINGS_DIR, f".tmp_audio_{ts}.wav")
+    audio_process = subprocess.Popen(["arecord", "-D", "plughw:0,0", "-f", "S16_LE", "-r", "16000", "-c", "1", audio_temp_file], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     recording_process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     print(f"[REC START] {recording_file}")
     return os.path.basename(recording_file)
 
 def stop_recording():
-    global recording_process, recording_file
+    global recording_process, recording_file, audio_process, audio_temp_file
     if recording_process is not None:
         try:
             recording_process.stdin.close()
             recording_process.wait(timeout=5)
         except Exception:
             recording_process.kill()
+        if audio_process is not None:
+            audio_process.terminate()
+            try: audio_process.wait(timeout=3)
+            except Exception: audio_process.kill()
+            audio_process = None
+        if audio_temp_file and os.path.exists(audio_temp_file) and os.path.getsize(audio_temp_file) > 1000:
+            merged_file = recording_file.replace(".mp4", "_AV.mp4")
+            subprocess.run(["ffmpeg", "-y", "-i", recording_file, "-i", audio_temp_file, "-c:v", "copy", "-c:a", "aac", "-b:a", "64k", "-shortest", "-movflags", "+faststart", merged_file], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if os.path.exists(merged_file) and os.path.getsize(merged_file) > 1000:
+                os.replace(merged_file, recording_file)
+        if audio_temp_file and os.path.exists(audio_temp_file):
+            os.remove(audio_temp_file)
+        audio_temp_file = None
         os.sync()
         saved = os.path.basename(recording_file)
         recording_process = None
