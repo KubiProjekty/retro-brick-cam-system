@@ -77,7 +77,7 @@ def stop_recording():
     if recording_process is not None:
         try:
             recording_process.stdin.close()
-            recording_process.wait(timeout=5)
+            recording_process.wait(timeout=60)
         except Exception:
             recording_process.kill()
         if audio_process is not None:
