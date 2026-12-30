@@ -41,10 +41,10 @@ def start_recording(mode):
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     recording_file = os.path.join(RECORDINGS_DIR, f"REC_{mode.upper()}_{ts}.mp4")
 
-    vf_filter = "null"
+    vf_filter = "transpose=2,hflip"
     if mode == "vhs":
         vf_filter = (
-            "chromashift=cbh=-3:crh=3,"
+            "transpose=2,hflip,chromashift=cbh=-3:crh=3,"
             "noise=alls=14:allf=t+u,"
             "eq=contrast=1.1:saturation=1.25:brightness=0.02,"
             "drawtext=text='PLAY  %{localtime\\:%d.%m.%Y  %H\\:%M\\:%S}':"
@@ -52,7 +52,7 @@ def start_recording(mode):
         )
     elif mode == "super8":
         vf_filter = (
-            "vignette=PI/4,"
+            "transpose=2,hflip,vignette=PI/4,"
             "noise=alls=18:allf=t,"
             "colorbalance=rs=0.08:gs=0.03:bs=-0.10,"
             "eq=contrast=1.15:saturation=0.9"
